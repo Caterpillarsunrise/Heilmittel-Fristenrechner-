@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Heilmittel-Fristenrechner (GKV)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useMemo } = React;
+
+    function formatDayCount(days) {
+      return Math.abs(days) === 1 ? "1 Tag" : `${Math.abs(days)} Tage`;
+    }
+
+    function ProgressBar({ percent, status }) {
+      const clamped = Math.max(0, Math.min(100, percent));
+      const barColor =
+        status === "ok"
+          ? "bg-emerald-500"
+          : status === "info"
+          ? "bg-sky-500"
+          : status === "warn"
+          ? "bg-amber-500"
+          : status === "danger"
+          ? "bg-rose-500"
+          : "bg-slate-300";
+
+      return (
+        <div className="mt-2.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+          <div
+            className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+            style={{ width: `${clamped}%` }}
+          />
+        </div>
+      );
+    }
+
+    function HeilmittelFristenApp() {
+      const today = toInputDate(new Date());
+
+      const [issueDate, setIssueDate] = useState(today);
+      const [firstTreatDate, setFirstTreatDate] = useState(today);
+      const [refDate, setRefDate] = useState(today);
+      const [units, setUnits] = useState(6);
+      const [mode, setMode] = useState("regular"); // regular | urgent | discharge
+
+      const [pauseOn, setPauseOn] = useState(false);
+      const [lastDate, setLastDate] = useState("");
+      const [nextDate, setNextDate] = useState(today);
+      const [reason, setReason] = useState("none"); // none | T | K | F
+
+      const handleReset = () => {
+        const now = toInputDate(new Date());
+        setIssueDate(now);
+        setFirstTreatDate(now);
+        setRefDate(now);
+        setUnits(6);
+        setMode("regular");
+        setPauseOn(false);
+        setLastDate("");
+        setNextDate(now);
+        setReason("none");
+      };
+
+      const startDays = mode === "discharge" ? 7 : mode === "urgent" ? 14 : 28;
+
+      const startResult = useMemo(() => {
+        const issue = parseInputDate(issueDate);
+        const checkDate = parseInputDate(firstTreatDate || refDate);
+        if (!issue || !checkDate) return null;
+
+        const deadline = addDays(issue, startDays);
+        const elapsed = diffDays(issue, checkDate);
+        const diff = diffDays(checkDate, deadline);
+        const progress = startDays > 0 ? (elapsed / startDays) * 100 : 0;
+
+        const elapsedText =
+          elapsed < 0
+            ? `Datum liegt ${formatDayCount(elapsed)} vor Ausstellung`
+            : elapsed === 0
+            ? "0 Tage vergangen (Ausstellungstag)"
+            : `Bereits ${formatDayCount(elapsed)} vergangen`;
+
+        if (elapsed < 0) {
+          return {
+            status: "danger",
+            label: "Datum ungültig",
+            date: deadline,
+            remainingText: `Noch ${formatDayCount(diff)} bis Fristende`,
+            elapsedText,
+            progress: 0,
+          };
+        }
+
+        if (diff < 0) {
+          return {
+            status: "danger",
+            label: "Frist überschritten",
+            date: deadline,
+            remainingText: `${formatDayCount(diff)} drüber (0 Tage übrig)`,
+            elapsedText,
+            progress: 100,
+          };
+        }
+
+        if (diff <= 3) {
+          return {
+            status: "warn",
+            label: "Knapp",
+            date: deadline,
+            remainingText: `Noch ${formatDayCount(diff)}`,
+            elapsedText,
+            progress,
+          };
+        }
+
+        return {
+          status: "ok",
+          label: "Im Zeitfenster",
+          date: deadline,
+          remainingText: `Noch ${formatDayCount(diff)}`,
+          elapsedText,
+          progress,
+        };
+      }, [issueDate, firstTreatDate, refDate, startDays]);
+
+      const validResult = useMemo(() => {
+        const first = parseInputDate(firstTreatDate);
+        const current = parseInputDate(refDate);
+        if (!first || !current || units <= 0) return null;
+
+        const months = Number(units) <= 6 ? 3 : 6;
+        const end = addMonths(first, months);
+        const left = diffDays(current, end);
+        const elapsedSinceFirst = diffDays(first, current);
+
+        const elapsedHint =
+          elapsedSinceFirst < 0
+            ? `1. Termin liegt ${formatDayCount(elapsedSinceFirst)} in der Zukunft`
+            : `Seit 1. Termin: ${formatDayCount(elapsedSinceFirst)} vergangen`;
+
+        if (left < 0) {
+          return {
+            status: "danger",
+            label: "Abgelaufen",
+            date: end,
+            remainingText: `${formatDayCount(left)} drüber`,
+            elapsedHint,
+          };
+        }
+        if (left <= 14) {
+          return {
+            status: "warn",
+            label: "Bald fällig",
+            date: end,
+            remainingText: `Noch ${formatDayCount(left)}`,
+            elapsedHint,
+          };
+        }
+        return {
+          status: "ok",
+          label: "Gültigkeit aktiv",
+          date: end,
+          remainingText: `Noch ${formatDayCount(left)}`,
+          elapsedHint,
+        };
+      }, [firstTreatDate, refDate, units]);
+
+      const pauseResult = useMemo(() => {
+        if (!pauseOn) return null;
+        const a = parseInputDate(lastDate);
+        const b = parseInputDate(nextDate);
+        if (!a || !b) {
+          return {
+            status: "neutral",
+            label: "Unvollständig",
+            text: "Bitte beide Termine wählen",
+            progress: 0,
+          };
+        }
+
+        const d = diffDays(a, b);
+        const progress = (d / 14) * 100;
+
+        if (d < 0) {
+          return {
+            status: "danger",
+            label: "Datumsfehler",
+            text: "Nächster Termin liegt vor letztem Termin",
+            progress: 0,
+          };
+        }
+        if (d <= 14) {
+          return {
+            status: d >= 12 ? "warn" : "ok",
+            label: d >= 12 ? "Fast 14 Tage" : "OK",
+            text: `${formatDayCount(d)} Pause (max. 14 Tage ohne Grund)`,
+            progress,
+          };
+        }
+        if (reason === "none") {
+          return {
+            status: "danger",
+            label: "Begründung nötig",
+            text: `${formatDayCount(d)} Pause (> 14 Tage) – Kürzel T, K oder F eintragen`,
+            progress: 100,
+          };
+        }
+        return {
+          status: "info",
+          label: `Begründet (${reason})`,
+          text: `${formatDayCount(d)} Pause – Kürzel ${reason} auf Rezept dokumentieren`,
+          progress: 100,
+        };
+      }, [pauseOn, lastDate, nextDate, reason]);
+
+      const badgeClass = (s) =>
+        s === "ok"
+          ? "bg-emerald-100 text-emerald-800"
+          : s === "info"
+          ? "bg-sky-100 text-sky-800"
+          : s === "warn"
+          ? "bg-amber-100 text-amber-800"
+          : s === "danger"
+          ? "bg-rose-100 text-rose-800"
+          : "bg-slate-100 text-slate-700";
+
+      return (
+        <div className="min-h-screen bg-gradient-to-b from-slate-100 via-slate-50 to-white text-slate-900">
+          <div className="mx-auto w-full max-w-5xl p-4 sm:p-6">
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h1 className="text-xl font-bold tracking-tight sm:text-2xl">
+                  Heilmittel-Fristenrechner (GKV)
+                </h1>
+                <p className="text-sm text-slate-600">
+                  Schnelle Fristen- &amp; Pausenprüfung in Kalendertagen für die Physiotherapie.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:bg-slate-100 sm:text-sm"
+              >
+                Zurücksetzen
+              </button>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+              <h2 className="mb-3.5 text-sm font-semibold text-slate-800">Grunddaten</h2>
+
+              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-700">Ausstellungsdatum</span>
+                  <input
+                    type="date"
+                    value={issueDate}
+                    onChange={(e) => setIssueDate(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                  />
+                </label>
+
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-700">1. Behandlungstag</span>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      value={firstTreatDate}
+                      onChange={(e) => setFirstTreatDate(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setFirstTreatDate(toInputDate(new Date()))}
+                      className="rounded-xl border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-medium hover:bg-slate-200"
+                    >
+                      Heute
+                    </button>
+                  </div>
+                </label>
+
+                <label className="text-sm">
+                  <span className="mb-1 block font-medium text-slate-700">Aktuelles Datum / Heute</span>
+                  <div className="flex gap-2">
+                    <input
+                      type="date"
+                      value={refDate}
+                      onChange={(e) => setRefDate(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setRefDate(toInputDate(new Date()))}
+                      className="rounded-xl border border-slate-300 bg-slate-100 px-3 py-2 text-xs font-medium hover:bg-slate-200"
+                    >
+                      Heute
+                    </button>
+                  </div>
+                </label>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div className="text-sm">
+                  <span className="mb-1.5 block font-medium text-slate-700">Verordnete Einheiten</span>
+                  <div className="mb-2 flex flex-wrap gap-2">
+                    {[6, 10, 12, 20, 24].map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => setUnits(n)}
+                        className={`rounded-xl px-3.5 py-1.5 text-sm font-medium transition ${
+                          Number(units) === n
+                            ? "bg-blue-600 text-white shadow-sm"
+                            : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                        }`}
+                      >
+                        {n} E
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="number"
+                    min="1"
+                    value={units}
+                    onChange={(e) => setUnits(Number(e.target.value || 0))}
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 focus:border-blue-500 focus:outline-none"
+                  />
+                  <p className="mt-1 text-xs text-slate-500">
+                    {Number(units) <= 6
+                      ? "Bis 6 Einheiten: 3 Monate Gültigkeit ab 1. Behandlungstag."
+                      : "Über 6 Einheiten: 6 Monate Gültigkeit ab 1. Behandlungstag."}
+                  </p>
+                </div>
+
+                <div className="text-sm">
+                  <span className="mb-1.5 block font-medium text-slate-700">Frist für Behandlungsbeginn</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { key: "regular", t: "Regelfall", s: "28 Tage" },
+                      { key: "urgent", t: "Dringend", s: "14 Tage" },
+                      { key: "discharge", t: "Entlassung", s: "7 Tage" },
+                    ].map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setMode(m.key)}
+                        className={`rounded-xl border px-2.5 py-2.5 text-center transition ${
+                          mode === m.key
+                            ? "border-blue-600 bg-blue-50 text-blue-950"
+                            : "border-slate-200 bg-slate-50/60 text-slate-700 hover:bg-slate-100"
+                        }`}
+                      >
+                        <div className="text-xs font-semibold sm:text-sm">{m.t}</div>
+                        <div className="mt-0.5 text-xs text-slate-600">{m.s}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Behandlungsbeginn
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass(
+                      startResult?.status
+                    )}`}
+                  >
+                    {startResult?.label || "—"}
+                  </span>
+                </div>
+                <div className="text-lg font-bold text-slate-900">
+                  {startResult ? `Spätestens ${formatDate(startResult.date)}` : "—"}
+                </div>
+                <div className="mt-1.5 text-sm font-semibold text-slate-800">
+                  {startResult?.remainingText || "—"}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {startResult?.elapsedText || "—"}
+                </div>
+                <ProgressBar
+                  percent={startResult?.progress || 0}
+                  status={startResult?.status || "neutral"}
+                />
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Gesamtgültigkeit
+                  </div>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass(
+                      validResult?.status
+                    )}`}
+                  >
+                    {validResult?.label || "—"}
+                  </span>
+                </div>
+                <div className="text-lg font-bold text-slate-900">
+                  {validResult ? `Bis ${formatDate(validResult.date)}` : "—"}
+                </div>
+                <div className="mt-1.5 text-sm font-semibold text-slate-800">
+                  {validResult?.remainingText || "—"}
+                </div>
+                <div className="mt-0.5 text-xs text-slate-500">
+                  {validResult?.elapsedHint || "—"}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Pausenprüfung
+                  </div>
+                  <label className="flex cursor-pointer items-center gap-1.5 text-xs font-medium text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={pauseOn}
+                      onChange={(e) => setPauseOn(e.target.checked)}
+                      className="rounded border-slate-300"
+                    />
+                    aktiv
+                  </label>
+                </div>
+
+                {pauseOn ? (
+                  <div className="space-y-2">
+                    <div>
+                      <span className="mb-0.5 block text-[11px] text-slate-500">Letzter Termin</span>
+                      <input
+                        type="date"
+                        value={lastDate}
+                        onChange={(e) => setLastDate(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      />
+                    </div>
+                    <div>
+                      <span className="mb-0.5 block text-[11px] text-slate-500">
+                        Nächster / aktueller Termin
+                      </span>
+                      <div className="flex gap-1.5">
+                        <input
+                          type="date"
+                          value={nextDate}
+                          onChange={(e) => setNextDate(e.target.value)}
+                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setNextDate(toInputDate(new Date()))}
+                          className="rounded-lg border border-slate-300 bg-slate-100 px-2.5 text-xs font-medium hover:bg-slate-200"
+                        >
+                          Heute
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="mb-0.5 block text-[11px] text-slate-500">
+                        Begründung bei &gt; 14 Tagen
+                      </span>
+                      <select
+                        value={reason}
+                        onChange={(e) => setReason(e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                      >
+                        <option value="none">Ohne Grund</option>
+                        <option value="T">T – therapeutisch indiziert</option>
+                        <option value="K">K – Krankheit</option>
+                        <option value="F">F – Ferien / Urlaub</option>
+                      </select>
+                    </div>
+                    <div className="pt-1">
+                      <span
+                        className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold ${badgeClass(
+                          pauseResult?.status
+                        )}`}
+                      >
+                        {pauseResult?.label || "—"}
+                      </span>
+                      <div className="mt-1 text-xs text-slate-600">
+                        {pauseResult?.text || "—"}
+                      </div>
+                      <ProgressBar
+                        percent={pauseResult?.progress || 0}
+                        status={pauseResult?.status || "neutral"}
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="py-4 text-xs text-slate-500">
+                    Aktivieren, um die Pause zwischen zwei Terminen gegen das 14-Tage-Limit zu prüfen.
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <p className="mt-4 rounded-xl border border-amber-200/90 bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-950">
+              Rechenhilfe ohne Rechtsberatung. Maßgeblich sind die aktuelle Heilmittel-Richtlinie,
+              Rahmenverträge und Kassenvorgaben. Frequenzabweichungen bitte mit der verordnenden
+              Ärztin / dem verordnenden Arzt abstimmen und dokumentieren.
+            </p>
+          </div>
+        </div>
+      );
+    }
+
+    function parseInputDate(v) {
+      if (!v) return null;
+      const [y, m, d] = v.split("-").map(Number);
+      if (!y || !m || !d) return null;
+      return new Date(y, m - 1, d, 12, 0, 0, 0);
+    }
+
+    function toInputDate(date) {
+      const y = date.getFullYear();
+      const m = `${date.getMonth() + 1}`.padStart(2, "0");
+      const d = `${date.getDate()}`.padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function addDays(date, days) {
+      const n = new Date(date);
+      n.setDate(n.getDate() + days);
+      return n;
+    }
+
+    function addMonths(date, months) {
+      const n = new Date(date);
+      n.setMonth(n.getMonth() + months);
+      return n;
+    }
+
+    function diffDays(a, b) {
+      const ms = 24 * 60 * 60 * 1000;
+      const da = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+      const db = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+      return Math.round((db - da) / ms);
+    }
+
+    function formatDate(date) {
+      return date.toLocaleDateString("de-DE", {
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+      });
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<HeilmittelFristenApp />);
+  </script>
+</body>
+</html>
