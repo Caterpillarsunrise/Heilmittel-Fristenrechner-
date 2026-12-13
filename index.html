@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Heilmittel-Fristenrechner (GKV)</title>
   <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#2563eb" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
   <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
@@ -14,7 +15,7 @@
   <div id="root"></div>
 
   <script type="text/babel">
-    const { useState, useMemo } = React;
+    const { useState, useMemo, useEffect } = React;
 
     function formatDayCount(days) {
       return Math.abs(days) === 1 ? "1 Tag" : `${Math.abs(days)} Tage`;
@@ -39,6 +40,349 @@
             className={`h-full rounded-full transition-all duration-300 ${barColor}`}
             style={{ width: `${clamped}%` }}
           />
+        </div>
+      );
+    }
+
+    function buildMonthGrid(year, monthIndex) {
+      const firstOfMonth = new Date(year, monthIndex, 1, 12, 0, 0, 0);
+      const jsDay = firstOfMonth.getDay(); // 0 = So, 1 = Mo ... 6 = Sa
+      const mondayOffset = (jsDay + 6) % 7;
+      const gridStart = addDays(firstOfMonth, -mondayOffset);
+
+      const cells = [];
+      for (let i = 0; i < 42; i++) {
+        const d = addDays(gridStart, i);
+        cells.push({
+          date: d,
+          key: toInputDate(d),
+          inMonth: d.getMonth() === monthIndex,
+        });
+      }
+      return cells;
+    }
+
+    function MonthCalendar({
+      issueDate,
+      firstTreatDate,
+      refDate,
+      startDeadlineDate,
+      validEndDate,
+      pauseOn,
+      lastDate,
+      nextDate,
+      pauseStatus,
+      onApplyDate,
+    }) {
+      const initialFocus =
+        parseInputDate(refDate) ||
+        parseInputDate(firstTreatDate) ||
+        parseInputDate(issueDate) ||
+        new Date();
+
+      const [viewYear, setViewYear] = useState(initialFocus.getFullYear());
+      const [viewMonth, setViewMonth] = useState(initialFocus.getMonth());
+      const [clickTarget, setClickTarget] = useState("firstTreat");
+      const [selectedKey, setSelectedKey] = useState(toInputDate(initialFocus));
+
+      useEffect(() => {
+        const focus = parseInputDate(refDate) || parseInputDate(firstTreatDate);
+        if (focus) {
+          setViewYear(focus.getFullYear());
+          setViewMonth(focus.getMonth());
+        }
+      }, [refDate, firstTreatDate]);
+
+      useEffect(() => {
+        if (!pauseOn && (clickTarget === "lastDate" || clickTarget === "nextDate")) {
+          setClickTarget("firstTreat");
+        }
+      }, [pauseOn, clickTarget]);
+
+      const cells = useMemo(() => buildMonthGrid(viewYear, viewMonth), [viewYear, viewMonth]);
+
+      const issueKey = issueDate || "";
+      const firstKey = firstTreatDate || "";
+      const refKey = refDate || "";
+      const deadlineKey = startDeadlineDate ? toInputDate(startDeadlineDate) : "";
+      const validEndKey = validEndDate ? toInputDate(validEndDate) : "";
+
+      const pauseRange = useMemo(() => {
+        if (!pauseOn) return null;
+        const a = parseInputDate(lastDate);
+        const b = parseInputDate(nextDate);
+        if (!a || !b) return null;
+        const d = diffDays(a, b);
+        if (d <= 0) return null;
+        const start = d > 0 ? a : b;
+        const end = d > 0 ? b : a;
+        return {
+          startKey: toInputDate(start),
+          endKey: toInputDate(end),
+          start,
+          end,
+        };
+      }, [pauseOn, lastDate, nextDate]);
+
+      const goPrevMonth = () => {
+        const prev = new Date(viewYear, viewMonth - 1, 1, 12, 0, 0, 0);
+        setViewYear(prev.getFullYear());
+        setViewMonth(prev.getMonth());
+      };
+
+      const goNextMonth = () => {
+        const next = new Date(viewYear, viewMonth + 1, 1, 12, 0, 0, 0);
+        setViewYear(next.getFullYear());
+        setViewMonth(next.getMonth());
+      };
+
+      const goCurrentMonth = () => {
+        const now = new Date();
+        setViewYear(now.getFullYear());
+        setViewMonth(now.getMonth());
+      };
+
+      const monthTitle = new Date(viewYear, viewMonth, 1, 12, 0, 0, 0).toLocaleDateString(
+        "de-DE",
+        { month: "long", year: "numeric" }
+      );
+
+      const handleDayClick = (cell) => {
+        setSelectedKey(cell.key);
+        onApplyDate(clickTarget, cell.key);
+      };
+
+      const targetLabelMap = {
+        firstTreat: "1. Behandlungstag",
+        refDate: "Aktuelles Datum / Heute",
+        lastDate: "Letzter Termin (Pause)",
+        nextDate: "Nächster Termin (Pause)",
+      };
+
+      return (
+        <div className="mt-4 rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-800 sm:text-base">
+                Monatskalender
+              </h2>
+              <p className="text-xs text-slate-500">
+                Tippe auf einen Tag, um ihn als <span className="font-medium text-slate-700">{targetLabelMap[clickTarget]}</span> zu setzen.
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={goPrevMonth}
+                aria-label="Vorheriger Monat"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 sm:text-sm"
+              >
+                &lt;
+              </button>
+              <button
+                type="button"
+                onClick={goCurrentMonth}
+                className="rounded-xl border border-slate-300 bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-200 sm:text-sm"
+              >
+                Aktueller Monat
+              </button>
+              <button
+                type="button"
+                onClick={goNextMonth}
+                aria-label="Nächster Monat"
+                className="rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 sm:text-sm"
+              >
+                &gt;
+              </button>
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-slate-50 p-2.5">
+            <div className="text-sm font-bold capitalize text-slate-900">{monthTitle}</div>
+
+            <div className="flex flex-wrap gap-1.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setClickTarget("firstTreat")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  clickTarget === "firstTreat"
+                    ? "bg-emerald-600 text-white"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                Ziel: 1. Termin
+              </button>
+              <button
+                type="button"
+                onClick={() => setClickTarget("refDate")}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  clickTarget === "refDate"
+                    ? "bg-blue-600 text-white"
+                    : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                }`}
+              >
+                Ziel: Prüfdatum
+              </button>
+              {pauseOn && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setClickTarget("lastDate")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      clickTarget === "lastDate"
+                        ? "bg-slate-800 text-white"
+                        : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    Ziel: Letzter Termin
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClickTarget("nextDate")}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      clickTarget === "nextDate"
+                        ? "bg-slate-800 text-white"
+                        : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    Ziel: Nächster Termin
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-3 grid grid-cols-7 gap-1 text-center text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+            {["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"].map((wd) => (
+              <div key={wd} className="py-1">
+                {wd}
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-1 grid grid-cols-7 gap-1">
+            {cells.map((cell) => {
+              const isIssue = cell.key === issueKey;
+              const isFirst = cell.key === firstKey;
+              const isRef = cell.key === refKey;
+              const isDeadline = cell.key === deadlineKey;
+              const isValidEnd = cell.key === validEndKey;
+              const isSelected = cell.key === selectedKey;
+
+              const isPauseEndpoint =
+                pauseRange && (cell.key === pauseRange.startKey || cell.key === pauseRange.endKey);
+              const isBetweenPause =
+                pauseRange &&
+                cell.date > pauseRange.start &&
+                cell.date < pauseRange.end;
+
+              const betweenClass = isBetweenPause
+                ? pauseStatus === "danger"
+                  ? "bg-rose-50"
+                  : pauseStatus === "info"
+                  ? "bg-sky-50"
+                  : "bg-amber-50/70"
+                : "";
+
+              const dots = [];
+              if (isIssue) dots.push({ color: "bg-blue-600", title: "Ausstellungsdatum" });
+              if (isFirst) dots.push({ color: "bg-emerald-600", title: "1. Behandlungstag" });
+              if (isDeadline) dots.push({ color: "bg-amber-500", title: "Spätester Beginn" });
+              if (isValidEnd) dots.push({ color: "bg-rose-600", title: "Ende Gesamtgültigkeit" });
+              if (isPauseEndpoint) {
+                dots.push({
+                  color: pauseStatus === "danger" ? "bg-rose-500" : "bg-sky-600",
+                  title: "Pausentermin",
+                });
+              }
+
+              return (
+                <button
+                  key={cell.key}
+                  type="button"
+                  onClick={() => handleDayClick(cell)}
+                  className={`group relative flex min-h-[50px] flex-col items-center justify-between rounded-xl border p-1.5 text-left transition sm:min-h-[60px] ${
+                    cell.inMonth
+                      ? "border-slate-200/80 text-slate-900 hover:border-blue-400"
+                      : "border-slate-100 text-slate-400 hover:border-slate-200"
+                  } ${betweenClass} ${
+                    isRef ? "ring-2 ring-blue-500 ring-offset-1" : ""
+                  } ${isSelected ? "bg-slate-100/80" : "bg-white"}`}
+                >
+                  <div className="flex w-full items-center justify-between">
+                    <span
+                      className={`inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold ${
+                        isFirst
+                          ? "bg-emerald-600 text-white"
+                          : isValidEnd
+                          ? "bg-rose-600 text-white"
+                          : isIssue
+                          ? "bg-blue-600 text-white"
+                          : isRef
+                          ? "bg-blue-100 text-blue-900"
+                          : ""
+                      }`}
+                    >
+                      {cell.date.getDate()}
+                    </span>
+                    {isDeadline && (
+                      <span className="hidden rounded bg-amber-100 px-1 text-[10px] font-semibold text-amber-900 sm:inline">
+                        Start
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex min-h-[10px] flex-wrap items-center justify-center gap-1">
+                    {dots.slice(0, 4).map((dot, idx) => (
+                      <span
+                        key={idx}
+                        title={dot.title}
+                        className={`h-2 w-2 rounded-full ${dot.color}`}
+                      />
+                    ))}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="mt-3.5 flex flex-wrap gap-x-4 gap-y-2 border-t border-slate-100 pt-3 text-xs text-slate-600">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-blue-600" />
+              Ausstellung
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" />
+              1. Behandlungstag
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" />
+              Spätester Beginn
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-600" />
+              Ende Gesamtgültigkeit
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-3.5 w-3.5 rounded-full ring-2 ring-blue-500" />
+              Prüfdatum
+            </span>
+            {pauseOn && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className={`h-2.5 w-2.5 rounded-sm ${
+                    pauseStatus === "danger"
+                      ? "bg-rose-200"
+                      : pauseStatus === "info"
+                      ? "bg-sky-200"
+                      : "bg-amber-200"
+                  }`}
+                />
+                Pause zwischen Terminen
+              </span>
+            )}
+          </div>
         </div>
       );
     }
@@ -68,6 +412,13 @@
         setLastDate("");
         setNextDate(now);
         setReason("none");
+      };
+
+      const handleCalendarApplyDate = (target, dateStr) => {
+        if (target === "firstTreat") setFirstTreatDate(dateStr);
+        if (target === "refDate") setRefDate(dateStr);
+        if (target === "lastDate") setLastDate(dateStr);
+        if (target === "nextDate") setNextDate(dateStr);
       };
 
       const startDays = mode === "discharge" ? 7 : mode === "urgent" ? 14 : 28;
@@ -507,6 +858,19 @@
               </div>
             </div>
 
+            <MonthCalendar
+              issueDate={issueDate}
+              firstTreatDate={firstTreatDate}
+              refDate={refDate}
+              startDeadlineDate={startResult?.date || null}
+              validEndDate={validResult?.date || null}
+              pauseOn={pauseOn}
+              lastDate={lastDate}
+              nextDate={nextDate}
+              pauseStatus={pauseResult?.status || "neutral"}
+              onApplyDate={handleCalendarApplyDate}
+            />
+
             <p className="mt-4 rounded-xl border border-amber-200/90 bg-amber-50/90 p-3 text-xs leading-relaxed text-amber-950">
               Rechenhilfe ohne Rechtsberatung. Maßgeblich sind die aktuelle Heilmittel-Richtlinie,
               Rahmenverträge und Kassenvorgaben. Frequenzabweichungen bitte mit der verordnenden
@@ -560,10 +924,13 @@
 
     ReactDOM.createRoot(document.getElementById("root")).render(<HeilmittelFristenApp />);
   </script>
-  if ("serviceWorker" in navigator) {
+
+  <script>
+    if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
         navigator.serviceWorker.register("./sw.js");
       });
     }
+  </script>
 </body>
 </html>
